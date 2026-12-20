@@ -63,7 +63,8 @@ LinkExplorer automatically selects the best available link (or lets you switch m
 Download the pre-built binaries from the **[GitHub Releases](https://github.com/rupkumar-dev/link-explorer/releases)** page:
 * **Windows (Installer):** `LinkExplorer-Setup-1.1.0.exe`
 * **Windows (Portable — No Install):** `LinkExplorer-Portable-1.1.0.exe`
-* **Android:** `LinkExplorer-v1.1.0.apk`
+* **Android (Standard Release — Recommended for Phone Browser/Files Install):** `LinkExplorer-v1.1.1-standard.apk` *(excludes `BIND_NOTIFICATION_LISTENER_SERVICE` so Google Play Protect Enhanced Fraud Protection does not hard-block sideloading)*
+* **Android (Full ADB Edition — Includes Notification Mirror & Auto-OTP):** `LinkExplorer-v1.1.1-full-adb.apk` *(install via `adb install` over USB)*
 
 > **Android Permissions:** On first launch on Android 11+, tap the **"Allow All Files Access"** banner inside the app so LinkExplorer can browse Internal Storage & SD Card folders. For USB Cable auto-connect without Wi-Fi, enable **USB Debugging** in Android Developer Options.
 
@@ -90,6 +91,6 @@ npm run dist:win
 Requires **Android SDK** (`compileSdk 36`) and **JDK 17–25** (or Android Studio JBR):
 ```powershell
 cd android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleStandardRelease
 ```
-The compiled APK is output at `android/app/build/outputs/apk/debug/app-debug.apk`.
+The signed Standard APK is output at `android/app/build/outputs/apk/standard/release/app-standard-release.apk` (or `assembleStandardDebug` for debug builds).

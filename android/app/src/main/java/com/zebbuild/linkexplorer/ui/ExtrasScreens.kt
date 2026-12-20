@@ -385,6 +385,17 @@ fun ContinuityScreen(
         }
 
         // Offline Bluetooth Classic & Notification Access
+        val hasNotifListener = remember {
+            runCatching {
+                context.packageManager.getServiceInfo(
+                    android.content.ComponentName(
+                        context,
+                        com.zebbuild.linkexplorer.notifications.LinkNotificationListener::class.java
+                    ),
+                    0
+                )
+            }.isSuccess
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -395,15 +406,23 @@ fun ContinuityScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Notification Mirror & Auto-OTP", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(
-                "Forward Android notifications & automatically copy OTP codes to your connected Windows PC.",
-                fontSize = 12.sp,
-                color = palette.textSecondary
-            )
-            OutlinedButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }) {
-                Text("Grant Notification Mirror Access", fontSize = 12.sp)
+            if (hasNotifListener) {
+                Text(
+                    "Forward Android notifications & automatically copy OTP codes to your connected Windows PC.",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary
+                )
+                OutlinedButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }) {
+                    Text("Grant Notification Mirror Access", fontSize = 12.sp)
+                }
+            } else {
+                Text(
+                    "Play-Protect-Safe Standard Edition: Notification Listener permission is excluded so Chrome/Files can install smoothly. Use Universal Clipboard Sync above, or install the Full-ADB APK via USB for Auto-OTP.",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary
+                )
             }
         }
 
