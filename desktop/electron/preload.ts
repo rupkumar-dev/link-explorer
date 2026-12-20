@@ -49,6 +49,8 @@ const api = {
     ipcRenderer.invoke('local:copy', sources, destDir, move),
   localDelete: (paths: string[]) => ipcRenderer.invoke('local:delete', paths),
   localOpenInOs: (targetPath: string) => ipcRenderer.invoke('local:openOs', targetPath),
+  localThumbnail: (targetPath: string, size?: number): Promise<string | null> =>
+    ipcRenderer.invoke('local:thumbnail', targetPath, size),
 
   // Remote Phone File System
   remoteRoots: () => ipcRenderer.invoke('remote:roots'),
@@ -61,6 +63,8 @@ const api = {
     ipcRenderer.invoke('remote:copy', sources, destDir, move),
   remoteDelete: (paths: string[]) => ipcRenderer.invoke('remote:delete', paths),
   remotePreviewUrl: (remotePath: string): Promise<string> => ipcRenderer.invoke('remote:previewUrl', remotePath),
+  remoteThumbnailUrl: (remotePath: string, size?: number): Promise<string> =>
+    ipcRenderer.invoke('remote:thumbnailUrl', remotePath, size),
   remoteStats: () => ipcRenderer.invoke('remote:stats'),
 
   // Cross-Device Transfers & Queue
@@ -93,9 +97,35 @@ const api = {
   // Continuity, Sync & WebDAV Mount
   pushClipboard: (text?: string) => ipcRenderer.invoke('continuity:pushClipboard', text),
   getLocalClipboard: (): Promise<string> => ipcRenderer.invoke('continuity:getLocalClipboard'),
+  getNotifications: () => ipcRenderer.invoke('continuity:getNotifications'),
+  clearNotifications: () => ipcRenderer.invoke('continuity:clearNotifications'),
   runSyncRule: (rule: SyncRule) => ipcRenderer.invoke('sync:runRule', rule),
   mountWindowsDrive: () => ipcRenderer.invoke('webdav:mount'),
   unmountWindowsDrive: () => ipcRenderer.invoke('webdav:unmount'),
+
+  // Screen Mirror & Camera Webcam
+  adbScreenshot: () => ipcRenderer.invoke('mirror:adbScreenshot'),
+  adbTap: (x: number, y: number) => ipcRenderer.invoke('mirror:adbTap', x, y),
+  adbSwipe: (x1: number, y1: number, x2: number, y2: number) => ipcRenderer.invoke('mirror:adbSwipe', x1, y1, x2, y2),
+  adbKey: (keycode: number) => ipcRenderer.invoke('mirror:adbKey', keycode),
+  adbText: (text: string) => ipcRenderer.invoke('mirror:adbText', text),
+  launchScrcpy: () => ipcRenderer.invoke('mirror:launchScrcpy'),
+  remoteScreenStreamUrl: (): Promise<string> => ipcRenderer.invoke('mirror:screenStreamUrl'),
+  remoteCameraStreamUrl: (): Promise<string> => ipcRenderer.invoke('mirror:cameraStreamUrl'),
+  remoteStartCamera: (front: boolean) => ipcRenderer.invoke('mirror:startCamera', front),
+  remoteStopCamera: () => ipcRenderer.invoke('mirror:stopCamera'),
+  remoteSnapCamera: (): Promise<string> => ipcRenderer.invoke('mirror:snapCamera'),
+
+  // Windows Right-Click Context Menu & Quick-Drop Pill
+  getContextMenuStatus: (): Promise<boolean> => ipcRenderer.invoke('os:contextMenuStatus'),
+  installContextMenu: () => ipcRenderer.invoke('os:installContextMenu'),
+  uninstallContextMenu: () => ipcRenderer.invoke('os:uninstallContextMenu'),
+  toggleQuickDrop: (show?: boolean): Promise<boolean> => ipcRenderer.invoke('os:toggleQuickDrop', show),
+  isQuickDropOpen: (): Promise<boolean> => ipcRenderer.invoke('os:isQuickDropOpen'),
+  localAnalyze: (rootPath: string) => ipcRenderer.invoke('local:analyze', rootPath),
+  remoteAnalyze: (rootPath: string) => ipcRenderer.invoke('remote:analyze', rootPath),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
 
   // Event Subscriptions
   onStateChanged: (cb: () => void) => {
@@ -117,6 +147,16 @@ const api = {
     const listener = () => cb();
     ipcRenderer.on('drag:osEnded', listener);
     return () => ipcRenderer.removeListener('drag:osEnded', listener);
+  },
+  onNotificationsUpdated: (cb: (items: unknown[]) => void) => {
+    const listener = (_e: unknown, items: unknown[]) => cb(items);
+    ipcRenderer.on('continuity:notificationsUpdated', listener);
+    return () => ipcRenderer.removeListener('continuity:notificationsUpdated', listener);
+  },
+  onOtpCopied: (cb: (otp: string, appName: string) => void) => {
+    const listener = (_e: unknown, otp: string, appName: string) => cb(otp, appName);
+    ipcRenderer.on('continuity:otpCopied', listener);
+    return () => ipcRenderer.removeListener('continuity:otpCopied', listener);
   }
 };
 

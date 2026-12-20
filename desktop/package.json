@@ -1,6 +1,6 @@
 {
   "name": "linkexplorer-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "LinkExplorer Windows Desktop App — Unified PC & Phone File Explorer with Auto/Manual Multi-Transport Bridge",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -23,9 +23,11 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "build/**/*",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",

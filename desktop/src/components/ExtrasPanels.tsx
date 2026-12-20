@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { Clipboard, FolderSync, HardDrive, Pause, Play, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
-import { formatBytes, type AppStateSnapshot, type SyncRule, type TransferItem } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Bell, Clipboard, Copy, FolderSync, HardDrive, Pause, Play, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { formatBytes, type AppStateSnapshot, type PhoneNotification, type SyncRule, type TransferItem, type UpdateCheckResult } from '../types';
 
 export const TransfersPanel: React.FC<{ transfers: TransferItem[] }> = ({ transfers }) => (
   <div className="panel-scroll">
@@ -61,6 +61,7 @@ export const SyncPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () => Pro
   const [sourceSide, setSourceSide] = useState<'local' | 'remote'>('remote');
   const [sourcePath, setSourcePath] = useState('/storage/emulated/0/DCIM/Camera');
   const [destPath, setDestPath] = useState('C:\\Users\\Public\\PhoneBackup');
+  const [realTimeWatch, setRealTimeWatch] = useState(true);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
 
   const addRule = async (e: React.FormEvent) => {
@@ -73,6 +74,7 @@ export const SyncPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () => Pro
       destPath,
       enabled: true,
       autoOnConnect: true,
+      realTimeWatch,
       allowedTransports: ['usb', 'lan', 'wifi_direct']
     };
     await window.linkExplorer.updateSettings({ syncRules: [...state.settings.syncRules, rule] });
@@ -121,7 +123,15 @@ export const SyncPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () => Pro
             placeholder="Destination Path"
           />
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <label>
+            <input
+              type="checkbox"
+              checked={realTimeWatch}
+              onChange={(e) => setRealTimeWatch(e.target.checked)}
+            />{' '}
+            Instant Real-Time Watch (auto-sync new files immediately)
+          </label>
           <button className="btn primary" type="submit">
             <Plus size={14} /> Add Sync Rule
           </button>
@@ -148,7 +158,8 @@ export const SyncPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () => Pro
             >
               <div>
                 <strong>{r.name}</strong>{' '}
-                <span className="badge-count">{r.sourceSide === 'remote' ? 'Phone → PC' : 'PC → Phone'}</span>
+                <span className="badge-count">{r.sourceSide === 'remote' ? 'Phone → PC' : 'PC → Phone'}</span>{' '}
+                {r.realTimeWatch && <span className="badge-count">Real-Time</span>}
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                   {r.sourcePath} → {r.destPath}
                 </div>
@@ -175,6 +186,12 @@ export const ContinuityPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () 
 }) => {
   const [clipText, setClipText] = useState('');
   const [mountStatus, setMountStatus] = useState<string | null>(null);
+  const [ctxInstalled, setCtxInstalled] = useState(false);
+  const [ctxMsg, setCtxMsg] = useState<string | null>(null);
+  const [quickDropOpen, setQuickDropOpen] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateErr, setUpdateErr] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<PhoneNotification[]>([]);
   const [remoteStats, setRemoteStats] = useState<{
     deviceName: string;
     cpuPercent: number;
@@ -182,6 +199,13 @@ export const ContinuityPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () 
     memoryTotalBytes: number;
     batteryPercent?: number;
   } | null>(null);
+
+  useEffect(() => {
+    void window.linkExplorer.getNotifications().then(setNotifications);
+    void window.linkExplorer.getContextMenuStatus().then(setCtxInstalled);
+    void window.linkExplorer.isQuickDropOpen().then(setQuickDropOpen);
+    return window.linkExplorer.onNotificationsUpdated(setNotifications);
+  }, []);
 
   const loadRemoteStats = async () => {
     try {
@@ -275,6 +299,109 @@ export const ContinuityPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () 
 
       <div className="card">
         <div className="pane-title-row">
+          <strong>Windows Right-Click &quot;Send to Phone&quot; &amp; Floating Quick-Drop Pill</strong>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            className={`btn ${ctxInstalled ? 'danger' : 'primary'}`}
+            onClick={async () => {
+              const res = ctxInstalled
+                ? await window.linkExplorer.uninstallContextMenu()
+                : await window.linkExplorer.installContextMenu();
+              setCtxMsg(res.message);
+              setCtxInstalled(await window.linkExplorer.getContextMenuStatus());
+            }}
+          >
+            {ctxInstalled ? 'Remove from Windows Right-Click Menu' : 'Add "Send to Phone" to Windows Right-Click Menu'}
+          </button>
+          <button
+            className={`btn ${quickDropOpen ? 'active' : 'primary'}`}
+            onClick={async () => {
+              const next = await window.linkExplorer.toggleQuickDrop();
+              setQuickDropOpen(next);
+            }}
+          >
+            {quickDropOpen ? 'Hide Floating Quick-Drop Pill' : 'Show Floating Quick-Drop Pill'}
+          </button>
+        </div>
+        {ctxMsg && <div style={{ fontSize: 12, color: 'var(--accent)' }}>{ctxMsg}</div>}
+      </div>
+
+      <div className="card">
+        <div className="pane-title-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Bell size={16} />
+            <strong>Live Phone Notifications & Auto-OTP Copy ({notifications.length})</strong>
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.settings.mirrorNotifications}
+                onChange={(e) =>
+                  void window.linkExplorer.updateSettings({ mirrorNotifications: e.target.checked }).then(onRefresh)
+                }
+              />{' '}
+              Mirror Notifications
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.settings.autoOtpCopy}
+                onChange={(e) =>
+                  void window.linkExplorer.updateSettings({ autoOtpCopy: e.target.checked }).then(onRefresh)
+                }
+              />{' '}
+              Auto-Copy OTP
+            </label>
+            <button className="btn" onClick={() => void window.linkExplorer.clearNotifications()}>
+              Clear
+            </button>
+          </div>
+        </div>
+        {notifications.length === 0 ? (
+          <div style={{ color: 'var(--text-secondary)' }}>
+            Enable Notification Access in Android LinkExplorer to mirror Phone notifications and auto-copy OTP codes here.
+          </div>
+        ) : (
+          notifications.slice(0, 12).map((n) => (
+            <div
+              key={n.id}
+              style={{
+                padding: 9,
+                borderRadius: 8,
+                background: 'var(--bg-elevated)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8
+              }}
+            >
+              <div>
+                <div>
+                  <strong>{n.appName}</strong> — {n.title || 'Notification'}{' '}
+                  {n.otpCode && (
+                    <span className="badge-count" style={{ borderColor: 'var(--success)', color: 'var(--success)' }}>
+                      OTP: {n.otpCode}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{n.text}</div>
+              </div>
+              <button
+                className="btn"
+                onClick={() => void window.linkExplorer.pushClipboard(n.otpCode || n.text)}
+                title={n.otpCode ? `Copy OTP ${n.otpCode}` : 'Copy text'}
+              >
+                <Copy size={13} /> {n.otpCode ? `Copy ${n.otpCode}` : 'Copy'}
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="card">
+        <div className="pane-title-row">
           <strong>Connected Phone Status & Settings</strong>
           <button className="btn" onClick={() => void loadRemoteStats()}>
             <RefreshCw size={13} /> Refresh Phone Stats
@@ -323,11 +450,21 @@ export const ContinuityPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () 
             </div>
             <input
               className="input"
-              style={{ width: '100%' }}
+              style={{ width: '100%', marginBottom: 6 }}
               value={state.settings.remoteRelayUrl}
               onChange={(e) => void window.linkExplorer.updateSettings({ remoteRelayUrl: e.target.value })}
               placeholder="wss://relay.example.com"
             />
+            <label style={{ fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={state.settings.remoteRelayEnabled}
+                onChange={(e) =>
+                  void window.linkExplorer.updateSettings({ remoteRelayEnabled: e.target.checked }).then(onRefresh)
+                }
+              />{' '}
+              Enable Remote Relay Host (4G/5G access)
+            </label>
           </div>
           <div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>
@@ -349,6 +486,46 @@ export const ContinuityPanel: React.FC<{ state: AppStateSnapshot; onRefresh: () 
             </select>
           </div>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="pane-title-row">
+          <strong>App Version &amp; GitHub Releases Updater</strong>
+          <button
+            className="btn primary"
+            onClick={async () => {
+              setUpdateErr(null);
+              try {
+                const res = await window.linkExplorer.checkUpdate();
+                setUpdateResult(res);
+              } catch (err) {
+                setUpdateErr((err as Error).message);
+              }
+            }}
+          >
+            <RefreshCw size={13} /> Check for Updates
+          </button>
+        </div>
+        {updateErr && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{updateErr}</div>}
+        {updateResult ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <div style={{ fontSize: 12.5 }}>
+              Current: <strong>v{updateResult.currentVersion}</strong> • Latest on GitHub:{' '}
+              <strong>v{updateResult.latestVersion}</strong>{' '}
+              {updateResult.updateAvailable ? '(New update available!)' : '(Up to date)'}
+            </div>
+            <button
+              className="btn"
+              onClick={() => void window.linkExplorer.openExternal(updateResult.releaseUrl)}
+            >
+              Open GitHub Release
+            </button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+            Check GitHub Releases (<code>rupkumar-dev/link-explorer</code>) for newer Windows &amp; Android builds.
+          </div>
+        )}
       </div>
     </div>
   );

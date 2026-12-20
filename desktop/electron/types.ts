@@ -101,6 +101,7 @@ export interface SyncRule {
   destPath: string;
   enabled: boolean;
   autoOnConnect: boolean;
+  realTimeWatch?: boolean;
   allowedTransports: TransportType[];
   lastRunAt?: number;
   lastSummary?: string;
@@ -127,6 +128,8 @@ export interface AppSettings {
   autoMode: boolean;
   manualTransport: TransportType | null;
   autoClipboardSync: boolean;
+  autoOtpCopy: boolean;
+  mirrorNotifications: boolean;
   autoUsbConnect: boolean;
   autoLanDiscovery: boolean;
   bleProximityRange: 'near' | 'desk' | 'room';

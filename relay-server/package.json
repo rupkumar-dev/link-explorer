@@ -1,0 +1,12 @@
+{
+  "name": "linkexplorer-relay-server",
+  "version": "1.0.0",
+  "description": "Self-hostable encrypted-token WebSocket relay router for LinkExplorer off-network access",
+  "main": "index.mjs",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.1"
+  }
+}

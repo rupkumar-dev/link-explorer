@@ -163,6 +163,11 @@ class RemotePcClient(
         parseEntries(obj.getJSONArray("entries"))
     }
 
+    suspend fun analyzeStorage(root: String): JSONObject = withContext(Dispatchers.IO) {
+        val encRoot = URLEncoder.encode(root, "UTF-8")
+        apiGet("/api/fs/analyze?root=$encRoot")
+    }
+
     suspend fun mkdir(dirPath: String) = withContext(Dispatchers.IO) {
         apiPost("/api/fs/mkdir", JSONObject().put("path", dirPath))
     }
@@ -191,6 +196,23 @@ class RemotePcClient(
         apiPost("/api/system/clipboard", JSONObject().put("text", text))
     }
 
+    suspend fun pushNotification(
+        appName: String,
+        title: String,
+        text: String,
+        otpCode: String?,
+        timestamp: Long
+    ) = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("appName", appName)
+            put("title", title)
+            put("text", text)
+            if (otpCode != null) put("otpCode", otpCode)
+            put("timestamp", timestamp)
+        }
+        apiPost("/api/system/notification", body)
+    }
+
     suspend fun sendPowerAction(action: String) = withContext(Dispatchers.IO) {
         apiPost("/api/system/power", JSONObject().put("action", action))
     }
@@ -200,6 +222,13 @@ class RemotePcClient(
         val encPath = URLEncoder.encode(remotePath, "UTF-8")
         val encTok = URLEncoder.encode(ep.token, "UTF-8")
         return "${ep.baseUrl}/api/fs/download?path=$encPath&token=$encTok"
+    }
+
+    fun getThumbnailUrl(remotePath: String, size: Int = 240): String {
+        val ep = endpoint ?: error("Not connected to PC")
+        val encPath = URLEncoder.encode(remotePath, "UTF-8")
+        val encTok = URLEncoder.encode(ep.token, "UTF-8")
+        return "${ep.baseUrl}/api/fs/thumbnail?path=$encPath&size=$size&token=$encTok"
     }
 
     suspend fun downloadFile(remotePath: String, localDestDir: File, fileName: String, totalBytes: Long): TransferItem =

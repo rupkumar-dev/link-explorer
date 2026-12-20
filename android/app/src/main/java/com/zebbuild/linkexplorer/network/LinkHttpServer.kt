@@ -41,6 +41,9 @@ class LinkHttpServer(
     private val context: Context,
     private val store: ConfigStore,
     private val fsService: LocalFsService,
+    private val screenFrameProvider: () -> ByteArray? = { null },
+    private val cameraFrameProvider: () -> ByteArray? = { null },
+    private val onCameraControl: (action: String, front: Boolean) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     private val onPaired: (PairedDevice) -> Unit = {},
     private val onClipboardUpdated: (String) -> Unit = {}
 ) {
@@ -268,6 +271,11 @@ class LinkHttpServer(
                         writeJson(output, 200, JSONObject().put("entries", entriesToJson(found)))
                     }
 
+                    method == "GET" && path == "/api/fs/analyze" -> {
+                        val root = query["root"] ?: fsService.getPrimaryStoragePath()
+                        writeJson(output, 200, fsService.analyzeStorage(root))
+                    }
+
                     method == "GET" && path == "/api/fs/download" -> {
                         val target = fsService.resolveSafePath(query["path"] ?: "")
                         if (!target.exists() || target.isDirectory) {
@@ -275,6 +283,16 @@ class LinkHttpServer(
                             return
                         }
                         serveFileWithRange(target, headers["range"], output)
+                    }
+
+                    method == "GET" && path == "/api/fs/thumbnail" -> {
+                        val size = (query["size"]?.toIntOrNull() ?: 240).coerceIn(64, 480)
+                        val thumb = fsService.getOrCreateThumbnail(query["path"] ?: "", size)
+                        if (thumb == null || !thumb.exists()) {
+                            writeError(output, 404, "Thumbnail unavailable")
+                            return
+                        }
+                        writeResponse(output, 200, "image/jpeg", thumb.readBytes())
                     }
 
                     method == "POST" && path == "/api/fs/upload" -> {
@@ -383,6 +401,47 @@ class LinkHttpServer(
                         writeJson(output, 200, JSONObject().put("ok", true))
                     }
 
+                    method == "GET" && path == "/api/screen/frame" -> {
+                        val frame = screenFrameProvider()
+                        if (frame == null) {
+                            writeError(output, 404, "Screen mirror not active on phone — tap Start Screen Mirror in Phone app")
+                        } else {
+                            writeResponse(output, 200, "image/jpeg", frame)
+                        }
+                    }
+
+                    method == "GET" && path == "/api/screen/stream" -> {
+                        serveMjpegStream(output, screenFrameProvider)
+                    }
+
+                    method == "POST" && path == "/api/camera/start" -> {
+                        val body = JSONObject(readSmallBody(input, contentLength))
+                        val front = body.optBoolean("front", false)
+                        val res = onCameraControl("start", front)
+                        res.fold(
+                            onSuccess = { writeJson(output, 200, JSONObject().put("ok", true).put("front", front)) },
+                            onFailure = { writeError(output, 403, it.message ?: "Unable to start camera") }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/camera/stop" -> {
+                        onCameraControl("stop", false)
+                        writeJson(output, 200, JSONObject().put("ok", true))
+                    }
+
+                    method == "GET" && path == "/api/camera/frame" -> {
+                        val frame = cameraFrameProvider()
+                        if (frame == null) {
+                            writeError(output, 404, "Camera stream not active")
+                        } else {
+                            writeResponse(output, 200, "image/jpeg", frame)
+                        }
+                    }
+
+                    method == "GET" && path == "/api/camera/stream" -> {
+                        serveMjpegStream(output, cameraFrameProvider)
+                    }
+
                     else -> writeError(output, 404, "Endpoint not found")
                 }
             } catch (e: SecurityException) {
@@ -414,6 +473,33 @@ class LinkHttpServer(
             put("uptimeSeconds", SystemClock.elapsedRealtime() / 1000L)
             if (batteryPct != null) put("batteryPercent", batteryPct)
             put("isCharging", isCharging)
+        }
+    }
+
+    private fun serveMjpegStream(output: OutputStream, provider: () -> ByteArray?) {
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
+            "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Connection: close\r\n\r\n"
+        output.write(header.toByteArray(Charsets.UTF_8))
+        output.flush()
+        var lastRef: ByteArray? = null
+        while (true) {
+            try {
+                val frame = provider()
+                if (frame != null && frame !== lastRef) {
+                    lastRef = frame
+                    val part = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
+                    output.write(part.toByteArray(Charsets.UTF_8))
+                    output.write(frame)
+                    output.write("\r\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+                Thread.sleep(75)
+            } catch (_: Exception) {
+                break
+            }
         }
     }
 

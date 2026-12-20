@@ -7,6 +7,7 @@ import path from 'node:path';
 import { URL } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
+import { analyzeDirectory } from './analyzer';
 import {
   computeSyncDiff,
   copyOrMoveEntries,
@@ -19,16 +20,20 @@ import {
   searchDirectory,
   statEntry
 } from './fsService';
+import { extractOtpCode, type PhoneNotification } from './otp';
 import { ConfigStore, generatePin, generateToken, resolveSafePath } from './security';
 import type { PairedDevice, PairingSession, SystemStats, TransportType } from './types';
+import { getPrimaryMacAddress } from './wol';
 
 export interface ServerHooks {
   getClipboardText: () => Promise<string>;
   setClipboardText: (text: string) => Promise<void>;
   getActiveTransports: () => TransportType[];
   getLocalLanIp: () => string;
+  getThumbnailBuffer?: (filePath: string, size: number) => Promise<Buffer | null>;
   trashItem?: (filePath: string) => Promise<void>;
   onRemoteClipboard?: (text: string, fromDevice: PairedDevice) => void;
+  onNotificationReceived?: (notif: PhoneNotification, fromDevice: PairedDevice) => void;
   onDevicePaired?: (device: PairedDevice) => void;
 }
 
@@ -183,6 +188,7 @@ export class LinkExplorerServer {
           deviceName: settings.deviceName,
           platform: 'windows',
           port: settings.port,
+          macAddress: getPrimaryMacAddress(),
           activeTransports: this.hooks.getActiveTransports()
         });
         return;
@@ -300,11 +306,36 @@ export class LinkExplorerServer {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/fs/analyze') {
+        const root = url.searchParams.get('root') || os.homedir();
+        const report = await analyzeDirectory(root, perms);
+        this.sendJson(res, 200, report);
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/fs/stat') {
         const target = url.searchParams.get('path') || '';
         const includeHash = url.searchParams.get('hash') === 'true';
         const entry = await statEntry(target, perms, includeHash);
         this.sendJson(res, 200, entry);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/fs/thumbnail') {
+        const target = resolveSafePath(url.searchParams.get('path') || '', perms);
+        const size = Math.min(480, Math.max(64, Number(url.searchParams.get('size') || 240)));
+        const thumb = await this.hooks.getThumbnailBuffer?.(target, size);
+        if (!thumb) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': thumb.length,
+          'Cache-Control': 'private, max-age=3600'
+        });
+        res.end(thumb);
         return;
       }
 
@@ -395,6 +426,30 @@ export class LinkExplorerServer {
         const body = await this.readJsonBody<{ action: 'lock' | 'sleep' }>(req);
         await this.executePowerAction(body.action);
         this.sendJson(res, 200, { ok: true, action: body.action });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/system/notification') {
+        const body = await this.readJsonBody<{
+          appName?: string;
+          title?: string;
+          text?: string;
+          otpCode?: string | null;
+          timestamp?: number;
+        }>(req);
+        const title = String(body.title || '');
+        const text = String(body.text || '');
+        const otpCode = body.otpCode || extractOtpCode(title, text);
+        const notif: PhoneNotification = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          appName: String(body.appName || device.deviceName || 'Phone'),
+          title,
+          text,
+          otpCode,
+          timestamp: body.timestamp || Date.now()
+        };
+        this.hooks.onNotificationReceived?.(notif, device);
+        this.sendJson(res, 200, { ok: true, otpCode });
         return;
       }
 

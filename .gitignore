@@ -1,5 +1,6 @@
 # Dependencies & build outputs
 desktop/node_modules/
+relay-server/node_modules/
 desktop/dist/
 desktop/dist-electron/
 desktop/release/

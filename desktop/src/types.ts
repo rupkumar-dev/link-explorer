@@ -101,6 +101,7 @@ export interface SyncRule {
   destPath: string;
   enabled: boolean;
   autoOnConnect: boolean;
+  realTimeWatch?: boolean;
   allowedTransports: TransportType[];
   lastRunAt?: number;
   lastSummary?: string;
@@ -115,6 +116,8 @@ export interface AppSettings {
   autoMode: boolean;
   manualTransport: TransportType | null;
   autoClipboardSync: boolean;
+  autoOtpCopy: boolean;
+  mirrorNotifications: boolean;
   autoUsbConnect: boolean;
   autoLanDiscovery: boolean;
   bleProximityRange: 'near' | 'desk' | 'room';
@@ -132,6 +135,33 @@ export interface RemoteEndpoint {
   baseUrl: string;
   token: string;
   transport: TransportType;
+}
+
+export interface PhoneNotification {
+  id: string;
+  appName: string;
+  title: string;
+  text: string;
+  otpCode: string | null;
+  timestamp: number;
+}
+
+export interface StorageAnalysisResult {
+  rootPath: string;
+  totalFiles: number;
+  totalBytes: number;
+  truncated: boolean;
+  categories: Array<{ category: string; count: number; bytes: number }>;
+  largestFiles: Array<{ name: string; path: string; size: number; category: string }>;
+  duplicateGroups: Array<{ hash: string; size: number; paths: string[] }>;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  notes: string;
 }
 
 export interface AppStateSnapshot {
@@ -179,6 +209,7 @@ declare global {
       localCopy: (sources: string[], destDir: string, move?: boolean) => Promise<string[]>;
       localDelete: (paths: string[]) => Promise<void>;
       localOpenInOs: (targetPath: string) => Promise<string>;
+      localThumbnail: (targetPath: string, size?: number) => Promise<string | null>;
       remoteRoots: () => Promise<StorageRoot[]>;
       remoteList: (dirPath: string, opts?: Record<string, unknown>) => Promise<{ path: string; parentPath: string | null; entries: FileEntry[] }>;
       remoteSearch: (root: string, query: string) => Promise<FileEntry[]>;
@@ -187,6 +218,7 @@ declare global {
       remoteCopy: (sources: string[], destDir: string, move?: boolean) => Promise<void>;
       remoteDelete: (paths: string[]) => Promise<void>;
       remotePreviewUrl: (remotePath: string) => Promise<string>;
+      remoteThumbnailUrl: (remotePath: string, size?: number) => Promise<string>;
       remoteStats: () => Promise<{
         deviceName: string;
         platform: string;
@@ -215,13 +247,37 @@ declare global {
       getTransfers: () => Promise<TransferItem[]>;
       pushClipboard: (text?: string) => Promise<string>;
       getLocalClipboard: () => Promise<string>;
+      getNotifications: () => Promise<PhoneNotification[]>;
+      clearNotifications: () => Promise<void>;
       runSyncRule: (rule: SyncRule) => Promise<{ ok: boolean; summary: string }>;
       mountWindowsDrive: () => Promise<{ ok: boolean; drive?: string; message: string }>;
       unmountWindowsDrive: () => Promise<{ ok: boolean; message: string }>;
+      adbScreenshot: () => Promise<{ dataUrl: string; width: number; height: number } | null>;
+      adbTap: (x: number, y: number) => Promise<void>;
+      adbSwipe: (x1: number, y1: number, x2: number, y2: number) => Promise<void>;
+      adbKey: (keycode: number) => Promise<void>;
+      adbText: (text: string) => Promise<void>;
+      launchScrcpy: () => Promise<{ ok: boolean; message: string }>;
+      remoteScreenStreamUrl: () => Promise<string>;
+      remoteCameraStreamUrl: () => Promise<string>;
+      remoteStartCamera: (front: boolean) => Promise<void>;
+      remoteStopCamera: () => Promise<void>;
+      remoteSnapCamera: () => Promise<string>;
+      getContextMenuStatus: () => Promise<boolean>;
+      installContextMenu: () => Promise<{ ok: boolean; message: string }>;
+      uninstallContextMenu: () => Promise<{ ok: boolean; message: string }>;
+      toggleQuickDrop: (show?: boolean) => Promise<boolean>;
+      isQuickDropOpen: () => Promise<boolean>;
+      localAnalyze: (rootPath: string) => Promise<StorageAnalysisResult>;
+      remoteAnalyze: (rootPath: string) => Promise<StorageAnalysisResult>;
+      checkUpdate: () => Promise<UpdateCheckResult>;
+      openExternal: (url: string) => Promise<void>;
       onStateChanged: (cb: () => void) => () => void;
       onTransfersUpdated: (cb: (items: TransferItem[]) => void) => () => void;
       onClipboardReceived: (cb: (text: string, fromDevice: PairedDevice) => void) => () => void;
       onOsDragEnded: (cb: () => void) => () => void;
+      onNotificationsUpdated: (cb: (items: PhoneNotification[]) => void) => () => void;
+      onOtpCopied: (cb: (otp: string, appName: string) => void) => () => void;
     };
   }
 }

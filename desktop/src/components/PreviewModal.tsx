@@ -1,21 +1,47 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { formatBytes, type FileEntry } from '../types';
 
 interface PreviewModalProps {
   entry: FileEntry;
+  entries: FileEntry[];
   side: 'local' | 'remote';
   localPort: number;
+  onSelectEntry: (next: FileEntry) => void;
   onClose: () => void;
 }
 
-export const PreviewModal: React.FC<PreviewModalProps> = ({ entry, side, onClose }) => {
+export const PreviewModal: React.FC<PreviewModalProps> = ({
+  entry,
+  entries,
+  side,
+  onSelectEntry,
+  onClose
+}) => {
   const [url, setUrl] = useState<string>('');
   const [textContent, setTextContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const previewable = entries.filter((e) => !e.isDir);
+  const idx = previewable.findIndex((e) => e.path === entry.path);
+  const hasPrev = idx > 0;
+  const hasNext = idx >= 0 && idx < previewable.length - 1;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft' && hasPrev) onSelectEntry(previewable[idx - 1]);
+      else if (e.key === 'ArrowRight' && hasNext) onSelectEntry(previewable[idx + 1]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasNext, hasPrev, idx, onClose, onSelectEntry, previewable]);
+
   useEffect(() => {
     let cancelled = false;
+    setError(null);
+    setTextContent(null);
+    setUrl('');
     async function resolve() {
       try {
         if (side === 'remote') {
@@ -50,13 +76,32 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({ entry, side, onClose
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
               {side === 'local' ? 'This PC' : 'Phone'} • {formatBytes(entry.size)} •{' '}
               {new Date(entry.mtimeMs).toLocaleString()}
+              {idx >= 0 ? ` • ${idx + 1} / ${previewable.length}` : ''}
             </div>
           </div>
-          <button className="btn" onClick={onClose}>
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              className="btn"
+              disabled={!hasPrev}
+              onClick={() => hasPrev && onSelectEntry(previewable[idx - 1])}
+              title="Previous (Left Arrow)"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              className="btn"
+              disabled={!hasNext}
+              onClick={() => hasNext && onSelectEntry(previewable[idx + 1])}
+              title="Next (Right Arrow)"
+            >
+              <ChevronRight size={16} />
+            </button>
+            <button className="btn" onClick={onClose} title="Close (Esc)">
+              <X size={16} />
+            </button>
+          </div>
         </div>
-        <div className="modal-body">
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
           {error && <div style={{ color: 'var(--danger)' }}>{error}</div>}
           {!error && entry.mimeCategory === 'image' && url && (
             <img src={url} alt={entry.name} style={{ maxWidth: '100%', maxHeight: '68vh', borderRadius: 8 }} />
@@ -73,6 +118,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({ entry, side, onClose
           {!error && entry.mimeCategory === 'text' && (
             <pre
               style={{
+                width: '100%',
                 background: 'var(--bg-base)',
                 padding: 12,
                 borderRadius: 8,

@@ -20,6 +20,8 @@ export function defaultSettings(): AppSettings {
     autoMode: true,
     manualTransport: null,
     autoClipboardSync: true,
+    autoOtpCopy: true,
+    mirrorNotifications: true,
     autoUsbConnect: true,
     autoLanDiscovery: true,
     bleProximityRange: 'desk',

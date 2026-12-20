@@ -1,12 +1,22 @@
 package com.zebbuild.linkexplorer.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.media.ThumbnailUtils
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.util.Size
 import com.zebbuild.linkexplorer.model.FileEntry
 import com.zebbuild.linkexplorer.model.StorageRoot
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
 
 class LocalFsService(private val context: Context) {
 
@@ -229,6 +239,164 @@ class LocalFsService(private val context: Context) {
                 throw SecurityException("Refusing to delete storage root")
             }
             target.deleteRecursively()
+        }
+    }
+
+    fun analyzeStorage(rootPath: String, maxFiles: Int = 20000): JSONObject {
+        val root = resolveSafePath(rootPath.ifBlank { getPrimaryStoragePath() })
+        val categoryCounts = mutableMapOf<String, Int>()
+        val categoryBytes = mutableMapOf<String, Long>()
+        val allFiles = mutableListOf<Triple<File, String, Long>>()
+        val sizeBuckets = mutableMapOf<Long, MutableList<File>>()
+
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to 0)
+        var totalFiles = 0
+        var totalBytes = 0L
+        var truncated = false
+
+        while (queue.isNotEmpty()) {
+            val (dir, depth) = queue.removeFirst()
+            val children = dir.listFiles() ?: continue
+            for (f in children) {
+                if (totalFiles >= maxFiles) {
+                    truncated = true
+                    break
+                }
+                if (f.isDirectory) {
+                    if (depth < 8 && !f.name.startsWith(".")) queue.add(f to (depth + 1))
+                } else if (f.isFile) {
+                    val sz = f.length()
+                    totalFiles++
+                    totalBytes += sz
+                    val cat = classifyMime(false, if (f.extension.isEmpty()) "" else ".${f.extension}")
+                    categoryCounts[cat] = (categoryCounts[cat] ?: 0) + 1
+                    categoryBytes[cat] = (categoryBytes[cat] ?: 0L) + sz
+                    allFiles.add(Triple(f, cat, sz))
+                    if (sz in 1L..(128L * 1024L * 1024L)) {
+                        sizeBuckets.getOrPut(sz) { mutableListOf() }.add(f)
+                    }
+                }
+            }
+            if (truncated) break
+        }
+
+        val catsArr = JSONArray()
+        for ((cat, bytes) in categoryBytes.entries.sortedByDescending { it.value }) {
+            catsArr.put(JSONObject().apply {
+                put("category", cat)
+                put("count", categoryCounts[cat] ?: 0)
+                put("bytes", bytes)
+            })
+        }
+
+        val largestArr = JSONArray()
+        for ((f, cat, sz) in allFiles.sortedByDescending { it.third }.take(25)) {
+            largestArr.put(JSONObject().apply {
+                put("name", f.name)
+                put("path", f.canonicalPath)
+                put("size", sz)
+                put("category", cat)
+            })
+        }
+
+        val dupsArr = JSONArray()
+        for ((sz, list) in sizeBuckets) {
+            if (list.size < 2) continue
+            val byHash = mutableMapOf<String, MutableList<String>>()
+            for (f in list) {
+                val h = runCatching { sha256(f) }.getOrNull() ?: continue
+                byHash.getOrPut(h) { mutableListOf() }.add(f.canonicalPath)
+            }
+            for ((hash, paths) in byHash) {
+                if (paths.size >= 2) {
+                    dupsArr.put(JSONObject().apply {
+                        put("hash", hash)
+                        put("size", sz)
+                        put("paths", JSONArray(paths))
+                    })
+                }
+            }
+        }
+
+        return JSONObject().apply {
+            put("rootPath", root.canonicalPath)
+            put("totalFiles", totalFiles)
+            put("totalBytes", totalBytes)
+            put("truncated", truncated)
+            put("categories", catsArr)
+            put("largestFiles", largestArr)
+            put("duplicateGroups", dupsArr)
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { fis ->
+            val buf = ByteArray(32768)
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun getOrCreateThumbnail(filePath: String, maxSize: Int = 240): File? {
+        val target = resolveSafePath(filePath)
+        if (!target.exists() || target.isDirectory) return null
+        val category = classifyMime(false, target.extension.let { if (it.isEmpty()) "" else ".$it" })
+        if (category != "image" && category != "video") return null
+
+        val thumbsDir = File(context.cacheDir, "thumbs").apply { mkdirs() }
+        val keyBytes = MessageDigest.getInstance("SHA-1")
+            .digest("${target.canonicalPath}|${target.lastModified()}|$maxSize".toByteArray())
+        val key = keyBytes.joinToString("") { "%02x".format(it) }
+        val cachedFile = File(thumbsDir, "$key.jpg")
+        if (cachedFile.exists() && cachedFile.length() > 0L) return cachedFile
+
+        val bmp: Bitmap = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (category == "video") {
+                    ThumbnailUtils.createVideoThumbnail(target, Size(maxSize, maxSize), null)
+                } else {
+                    ThumbnailUtils.createImageThumbnail(target, Size(maxSize, maxSize), null)
+                }
+            } else {
+                if (category == "video") {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(target.absolutePath)
+                        mmr.frameAtTime
+                    } finally {
+                        mmr.release()
+                    }
+                } else {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(target.absolutePath, opts)
+                    var sample = 1
+                    while (opts.outWidth / sample > maxSize * 2 || opts.outHeight / sample > maxSize * 2) {
+                        sample *= 2
+                    }
+                    BitmapFactory.decodeFile(
+                        target.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        return try {
+            FileOutputStream(cachedFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos)
+            }
+            bmp.recycle()
+            cachedFile
+        } catch (_: Exception) {
+            null
         }
     }
 

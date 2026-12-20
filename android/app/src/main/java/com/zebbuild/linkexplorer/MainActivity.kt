@@ -1,10 +1,12 @@
 package com.zebbuild.linkexplorer
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
@@ -74,6 +77,7 @@ import com.zebbuild.linkexplorer.model.FileEntry
 import com.zebbuild.linkexplorer.model.StorageRoot
 import com.zebbuild.linkexplorer.model.TransportType
 import com.zebbuild.linkexplorer.transports.LinkExplorerService
+import com.zebbuild.linkexplorer.ui.AnalyzerScreen
 import com.zebbuild.linkexplorer.ui.ConnectionsScreen
 import com.zebbuild.linkexplorer.ui.ContinuityScreen
 import com.zebbuild.linkexplorer.ui.ExplorerPane
@@ -111,6 +115,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         serviceRef?.refreshSnapshot()
+    }
+
+    private val screenMirrorLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            serviceRef?.startScreenMirror(result.resultCode, result.data!!)
+            Toast.makeText(this, "Screen Mirror stream started", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
@@ -170,7 +183,11 @@ class MainActivity : ComponentActivity() {
                         requestRuntimePermissions()
                         requestAllFilesAccess()
                     },
-                    onRequestAllFilesAccess = { requestAllFilesAccess() }
+                    onRequestAllFilesAccess = { requestAllFilesAccess() },
+                    onStartScreenMirror = {
+                        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        screenMirrorLauncher.launch(mgr.createScreenCaptureIntent())
+                    }
                 )
             }
         }
@@ -252,6 +269,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+        perms.add(Manifest.permission.CAMERA)
         permissionLauncher.launch(perms.toTypedArray())
     }
 
@@ -273,7 +291,8 @@ private fun LinkExplorerApp(
     externalRefreshNonce: Int,
     onLaunchQr: () -> Unit,
     onRequestPermissions: () -> Unit,
-    onRequestAllFilesAccess: () -> Unit
+    onRequestAllFilesAccess: () -> Unit,
+    onStartScreenMirror: () -> Unit
 ) {
     val state by service.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -287,7 +306,7 @@ private fun LinkExplorerApp(
     var localPath by remember { mutableStateOf(service.fsService.getPrimaryStoragePath()) }
     var remotePath by remember { mutableStateOf("") }
     var refreshNonce by remember { mutableIntStateOf(0) }
-    var previewTarget by remember { mutableStateOf<Pair<FileEntry, String>?>(null) }
+    var previewTarget by remember { mutableStateOf<Triple<FileEntry, String, List<FileEntry>>?>(null) }
 
     LaunchedEffect(externalRefreshNonce, hasAllFilesAccess) {
         localRoots = withContext(Dispatchers.IO) { service.fsService.getStorageRoots() }
@@ -346,6 +365,12 @@ private fun LinkExplorerApp(
                         selected = activeSection == "continuity",
                         onClick = { activeSection = "continuity"; scope.launch { drawerState.close() } },
                         icon = { Icon(Icons.Default.SettingsEthernet, null) }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Storage Analyzer") },
+                        selected = activeSection == "analyzer",
+                        onClick = { activeSection = "analyzer"; scope.launch { drawerState.close() } },
+                        icon = { Icon(Icons.Default.PieChart, null) }
                     )
                 }
             }
@@ -486,7 +511,7 @@ private fun LinkExplorerApp(
                                                 }
                                                 refreshNonce++
                                             },
-                                            onPreview = { entry, side -> previewTarget = entry to side },
+                                            onPreview = { entry, side, list -> previewTarget = Triple(entry, side, list) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -510,7 +535,7 @@ private fun LinkExplorerApp(
                                                 }
                                                 refreshNonce++
                                             },
-                                            onPreview = { entry, side -> previewTarget = entry to side },
+                                            onPreview = { entry, side, list -> previewTarget = Triple(entry, side, list) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -532,7 +557,19 @@ private fun LinkExplorerApp(
                             )
 
                             "sync" -> SyncScreen(service = service, palette = palette)
-                            "continuity" -> ContinuityScreen(service = service, state = state, palette = palette)
+                            "continuity" -> ContinuityScreen(
+                                service = service,
+                                state = state,
+                                palette = palette,
+                                onStartScreenMirror = onStartScreenMirror
+                            )
+                            "analyzer" -> AnalyzerScreen(
+                                service = service,
+                                state = state,
+                                localRoots = localRoots,
+                                remoteRoots = remoteRoots,
+                                palette = palette
+                            )
                         }
                     }
                 }
@@ -540,11 +577,13 @@ private fun LinkExplorerApp(
         }
     }
 
-    previewTarget?.let { (entry, side) ->
+    previewTarget?.let { (entry, side, list) ->
         FilePreviewDialog(
             entry = entry,
+            entries = list,
             side = side,
             service = service,
+            onSelectEntry = { next -> previewTarget = Triple(next, side, list) },
             onDismiss = { previewTarget = null }
         )
     }

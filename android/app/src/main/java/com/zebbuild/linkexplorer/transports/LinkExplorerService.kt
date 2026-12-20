@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
 import android.os.Build
@@ -27,7 +28,9 @@ import com.zebbuild.linkexplorer.model.TransferItem
 import com.zebbuild.linkexplorer.model.TransportCapability
 import com.zebbuild.linkexplorer.model.TransportType
 import com.zebbuild.linkexplorer.network.LinkHttpServer
+import com.zebbuild.linkexplorer.network.RelayClient
 import com.zebbuild.linkexplorer.network.RemotePcClient
+import com.zebbuild.linkexplorer.network.WakeOnLan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +55,10 @@ data class ServiceUiState(
     val wifiDirectPeers: List<WifiP2pDevice> = emptyList(),
     val bondedBtDevices: List<BluetoothDevice> = emptyList(),
     val bleLastSeen: String? = null,
-    val statusNote: String = "Ready"
+    val statusNote: String = "Ready",
+    val screenMirrorActive: Boolean = false,
+    val cameraStreamActive: Boolean = false,
+    val cameraUseFront: Boolean = false
 )
 
 class LinkExplorerService : Service() {
@@ -79,6 +85,13 @@ class LinkExplorerService : Service() {
         private set
     lateinit var wifiDirect: WifiDirectManager
         private set
+    lateinit var screenMirror: ScreenMirrorManager
+        private set
+    lateinit var cameraStream: CameraStreamManager
+        private set
+    lateinit var instantSync: InstantSyncWatcher
+        private set
+    private val relayClient = RelayClient()
 
     private var usbProbeJob: Job? = null
     private lateinit var _state: MutableStateFlow<ServiceUiState>
@@ -109,6 +122,18 @@ class LinkExplorerService : Service() {
             context = this,
             store = store,
             fsService = fsService,
+            screenFrameProvider = { screenMirror.latestJpeg },
+            cameraFrameProvider = { cameraStream.latestJpeg },
+            onCameraControl = { action, front ->
+                when (action) {
+                    "start" -> startCameraStream(front)
+                    "stop" -> {
+                        stopCameraStream()
+                        Result.success(Unit)
+                    }
+                    else -> Result.success(Unit)
+                }
+            },
             onPaired = { refreshSnapshot() },
             onClipboardUpdated = { updateState { copy(statusNote = "Clipboard updated from PC") } }
         )
@@ -149,6 +174,13 @@ class LinkExplorerService : Service() {
             onPeersUpdated = { peers -> updateState { copy(wifiDirectPeers = peers) } }
         )
 
+        screenMirror = ScreenMirrorManager(this)
+        cameraStream = CameraStreamManager(this)
+        instantSync = InstantSyncWatcher(remoteClient) { fileName ->
+            updateState { copy(statusNote = "Instant synced: $fileName") }
+        }
+        instantSync.updateRules(store.getSyncRules())
+
         startForegroundNotification()
         server.start(initialSettings.port)
         lanDiscovery.start()
@@ -158,6 +190,7 @@ class LinkExplorerService : Service() {
         wifiDirect.register()
         startUsbLoopbackMonitor()
         refreshSnapshot()
+        activeInstance = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -165,11 +198,16 @@ class LinkExplorerService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        activeInstance = null
         usbProbeJob?.cancel()
         lanDiscovery.stop()
         bleProximity.stop()
         btClassic.stopServer()
         wifiDirect.unregister()
+        screenMirror.stop()
+        cameraStream.stop()
+        instantSync.stopAll()
+        relayClient.stop()
         server.stop()
         remoteClient.disconnect()
         super.onDestroy()
@@ -199,7 +237,10 @@ class LinkExplorerService : Service() {
                 pairedDevices = store.getPairedDevices(),
                 connectedPc = remoteClient.endpoint,
                 bondedBtDevices = btClassic.getBondedDevices(),
-                capabilities = caps
+                capabilities = caps,
+                screenMirrorActive = screenMirror.isRunning,
+                cameraStreamActive = cameraStream.isRunning,
+                cameraUseFront = cameraStream.useFrontCamera
             )
         }
     }
@@ -367,6 +408,7 @@ class LinkExplorerService : Service() {
         val ping = remoteClient.ping(baseUrl)
         val pcId = ping.optString("deviceId").ifBlank { "$host:$port" }
         val pcName = ping.optString("deviceName", host)
+        val macAddress = ping.optString("macAddress", "")
         var paired = store.findById(pcId)
 
         if (paired == null || !pin.isNullOrBlank()) {
@@ -384,9 +426,12 @@ class LinkExplorerService : Service() {
                     pairedAt = System.currentTimeMillis(),
                     lastSeenAt = System.currentTimeMillis(),
                     lastHost = host,
-                    lastPort = port
+                    lastPort = port,
+                    macAddress = macAddress
                 )
             )
+        } else if (macAddress.isNotBlank() && paired.macAddress != macAddress) {
+            paired = store.upsertPairedDevice(paired.copy(macAddress = macAddress, lastHost = host, lastPort = port))
         }
 
         val ep = ConnectedEndpoint(
@@ -401,7 +446,56 @@ class LinkExplorerService : Service() {
         ep
     }
 
-    private fun startForegroundNotification() {
+    suspend fun connectViaRelay(paired: PairedDevice, relayUrl: String): Result<ConnectedEndpoint> = runCatching {
+        require(relayUrl.isNotBlank()) { "Enter Relay WebSocket URL (e.g. wss://...)" }
+        val proxyPort = relayClient.startProxy(relayUrl.trim(), paired.deviceId)
+        val ep = ConnectedEndpoint(
+            deviceId = paired.deviceId,
+            deviceName = "${paired.deviceName} (Relay)",
+            baseUrl = "http://127.0.0.1:$proxyPort",
+            token = paired.token,
+            transport = TransportType.REMOTE
+        )
+        remoteClient.connect(ep)
+        refreshSnapshot()
+        ep
+    }
+
+    suspend fun wakePairedPc(paired: PairedDevice): Result<Unit> {
+        if (paired.macAddress.isBlank()) {
+            return Result.failure(IllegalStateException("MAC address not saved yet — connect via LAN once first"))
+        }
+        return WakeOnLan.send(paired.macAddress)
+    }
+
+    fun startScreenMirror(resultCode: Int, data: Intent) {
+        startForegroundNotification(includeMediaProjection = true)
+        screenMirror.start(resultCode, data)
+        refreshSnapshot()
+    }
+
+    fun stopScreenMirror() {
+        screenMirror.stop()
+        startForegroundNotification(includeMediaProjection = false)
+        refreshSnapshot()
+    }
+
+    fun startCameraStream(front: Boolean): Result<Unit> {
+        val res = cameraStream.start(front)
+        refreshSnapshot()
+        return res
+    }
+
+    fun stopCameraStream() {
+        cameraStream.stop()
+        refreshSnapshot()
+    }
+
+    fun reloadSyncWatchers() {
+        instantSync.updateRules(store.getSyncRules())
+    }
+
+    private fun startForegroundNotification(includeMediaProjection: Boolean = false) {
         val channelId = "linkexplorer_bridge"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
@@ -422,10 +516,36 @@ class LinkExplorerService : Service() {
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
-        startForeground(101, notif)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (includeMediaProjection) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            startForeground(101, notif, types)
+        } else {
+            startForeground(101, notif)
+        }
     }
 
     private inline fun updateState(block: ServiceUiState.() -> ServiceUiState) {
         _state.value = _state.value.block()
+    }
+
+    fun forwardNotification(appName: String, title: String, text: String, otpCode: String?, timestamp: Long) {
+        scope.launch {
+            runCatching {
+                remoteClient.pushNotification(appName, title, text, otpCode, timestamp)
+            }
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstance: LinkExplorerService? = null
+
+        fun dispatchNotification(appName: String, title: String, text: String, otpCode: String?, timestamp: Long) {
+            activeInstance?.forwardNotification(appName, title, text, otpCode, timestamp)
+        }
     }
 }

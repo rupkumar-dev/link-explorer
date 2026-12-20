@@ -39,7 +39,7 @@ interface ExplorerPaneProps {
   onDropToDir: (targetSide: 'local' | 'remote', targetDir: string, e: React.DragEvent) => void;
   onDropHint: (hint: string | null) => void;
   onPathChange: (nextPath: string) => void;
-  onPreview: (entry: FileEntry, side: 'local' | 'remote') => void;
+  onPreview: (entry: FileEntry, side: 'local' | 'remote', entries: FileEntry[]) => void;
   onTransferToOther: (entries: FileEntry[]) => Promise<void>;
   refreshToken: number;
 }
@@ -63,6 +63,65 @@ function FileIcon({ entry, size = 18 }: { entry: FileEntry; size?: number }) {
     default:
       return <File size={size} color="#94a3b8" />;
   }
+}
+
+const thumbCache = new Map<string, string>();
+
+function EntryThumb({ entry, side }: { entry: FileEntry; side: 'local' | 'remote' }) {
+  const isMedia = !entry.isDir && (entry.mimeCategory === 'image' || entry.mimeCategory === 'video');
+  const cacheKey = `${side}:${entry.path}:${entry.mtimeMs}`;
+  const [src, setSrc] = useState<string | null>(() => (isMedia ? thumbCache.get(cacheKey) || null : null));
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!isMedia || src || failed) return;
+    let cancelled = false;
+    async function load() {
+      try {
+        const nextUrl =
+          side === 'local'
+            ? await window.linkExplorer.localThumbnail(entry.path, 240)
+            : await window.linkExplorer.remoteThumbnailUrl(entry.path, 240);
+        if (!cancelled && nextUrl) {
+          thumbCache.set(cacheKey, nextUrl);
+          setSrc(nextUrl);
+        } else if (!cancelled) {
+          setFailed(true);
+        }
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    }
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheKey, entry.path, failed, isMedia, side, src]);
+
+  if (isMedia && src && !failed) {
+    return (
+      <div
+        style={{
+          width: 78,
+          height: 62,
+          borderRadius: 6,
+          overflow: 'hidden',
+          background: 'var(--bg-base)',
+          display: 'grid',
+          placeItems: 'center'
+        }}
+      >
+        <img
+          src={src}
+          alt={entry.name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        />
+      </div>
+    );
+  }
+  return <FileIcon entry={entry} size={34} />;
 }
 
 export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
@@ -455,7 +514,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
           <button
             className="btn"
             disabled={selectedEntries.length !== 1 || selectedEntries[0].isDir}
-            onClick={() => selectedEntries[0] && onPreview(selectedEntries[0], side)}
+            onClick={() => selectedEntries[0] && onPreview(selectedEntries[0], side, entries)}
           >
             <Eye size={14} /> Preview
           </button>
@@ -533,10 +592,10 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                 onClick={(e) => toggleSelect(entry.path, e.ctrlKey || e.metaKey)}
                 onDoubleClick={() => {
                   if (entry.isDir) navigateTo(entry.path);
-                  else onPreview(entry, side);
+                  else onPreview(entry, side, entries);
                 }}
               >
-                <FileIcon entry={entry} size={34} />
+                <EntryThumb entry={entry} side={side} />
                 <div className="grid-card-name">{entry.name}</div>
                 <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                   {entry.isDir ? 'Folder' : formatBytes(entry.size)}
@@ -571,7 +630,7 @@ export const ExplorerPane: React.FC<ExplorerPaneProps> = ({
                   onClick={(e) => toggleSelect(entry.path, e.ctrlKey || e.metaKey)}
                   onDoubleClick={() => {
                     if (entry.isDir) navigateTo(entry.path);
-                    else onPreview(entry, side);
+                    else onPreview(entry, side, entries);
                   }}
                 >
                   <td>

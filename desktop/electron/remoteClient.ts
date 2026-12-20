@@ -167,6 +167,11 @@ export class RemotePhoneClient {
     return res.entries;
   }
 
+  async analyzeStorage(root: string): Promise<unknown> {
+    const qs = new URLSearchParams({ root });
+    return this.apiFetch(`/api/fs/analyze?${qs.toString()}`);
+  }
+
   async mkdir(dirPath: string): Promise<void> {
     await this.apiFetch('/api/fs/mkdir', {
       method: 'POST',
@@ -215,6 +220,44 @@ export class RemotePhoneClient {
     const ep = this.requireEndpoint();
     const qs = new URLSearchParams({ path: remotePath, token: ep.token });
     return `${ep.baseUrl}/api/fs/download?${qs.toString()}`;
+  }
+
+  getThumbnailUrl(remotePath: string, size = 240): string {
+    const ep = this.requireEndpoint();
+    const qs = new URLSearchParams({ path: remotePath, size: String(size), token: ep.token });
+    return `${ep.baseUrl}/api/fs/thumbnail?${qs.toString()}`;
+  }
+
+  getScreenStreamUrl(): string {
+    const ep = this.requireEndpoint();
+    return `${ep.baseUrl}/api/screen/stream?token=${encodeURIComponent(ep.token)}`;
+  }
+
+  getScreenFrameUrl(): string {
+    const ep = this.requireEndpoint();
+    return `${ep.baseUrl}/api/screen/frame?token=${encodeURIComponent(ep.token)}&t=${Date.now()}`;
+  }
+
+  getCameraStreamUrl(): string {
+    const ep = this.requireEndpoint();
+    return `${ep.baseUrl}/api/camera/stream?token=${encodeURIComponent(ep.token)}`;
+  }
+
+  getCameraFrameUrl(): string {
+    const ep = this.requireEndpoint();
+    return `${ep.baseUrl}/api/camera/frame?token=${encodeURIComponent(ep.token)}&t=${Date.now()}`;
+  }
+
+  async startCamera(front = false): Promise<void> {
+    await this.apiFetch('/api/camera/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ front })
+    });
+  }
+
+  async stopCamera(): Promise<void> {
+    await this.apiFetch('/api/camera/stop', { method: 'POST' });
   }
 
   async downloadFile(

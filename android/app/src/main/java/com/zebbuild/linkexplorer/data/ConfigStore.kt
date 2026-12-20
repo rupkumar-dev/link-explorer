@@ -83,6 +83,7 @@ class ConfigStore(context: Context) {
                     lastSeenAt = o.optLong("lastSeenAt", 0L),
                     lastHost = o.optString("lastHost", ""),
                     lastPort = o.optInt("lastPort", 47471),
+                    macAddress = o.optString("macAddress", ""),
                     permissions = DevicePermissions(
                         readOnly = permsObj.optBoolean("readOnly", false),
                         allowFullDrives = permsObj.optBoolean("allowFullDrives", true),
@@ -109,6 +110,7 @@ class ConfigStore(context: Context) {
                     put("lastSeenAt", d.lastSeenAt)
                     put("lastHost", d.lastHost)
                     put("lastPort", d.lastPort)
+                    put("macAddress", d.macAddress)
                     put(
                         "permissions",
                         JSONObject().apply {

@@ -60,6 +60,7 @@ data class PairedDevice(
     val lastSeenAt: Long,
     val lastHost: String = "",
     val lastPort: Int = 47471,
+    val macAddress: String = "",
     val permissions: DevicePermissions = DevicePermissions()
 )
 

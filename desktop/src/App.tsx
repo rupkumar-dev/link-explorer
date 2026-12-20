@@ -6,19 +6,23 @@ import {
   FolderSync,
   HardDrive,
   Laptop,
+  MonitorSmartphone,
   Moon,
+  PieChart,
   Smartphone,
   Sun,
   Wifi
 } from 'lucide-react';
+import { AnalyzerPanel } from './components/AnalyzerPanel';
 import { ConnectionsPanel } from './components/ConnectionsPanel';
 import { ExplorerPane } from './components/ExplorerPane';
 import { ContinuityPanel, SyncPanel, TransfersPanel } from './components/ExtrasPanels';
+import { MirrorCameraPanel } from './components/MirrorCameraPanel';
 import { PreviewModal } from './components/PreviewModal';
 import { formatBytes, type AppStateSnapshot, type FileEntry, type StorageRoot } from './types';
 import { resolveDropAction, type DragSession } from './utils/dragDrop';
 
-type ActiveTab = 'explorer' | 'connections' | 'transfers' | 'sync' | 'continuity';
+type ActiveTab = 'explorer' | 'connections' | 'transfers' | 'sync' | 'continuity' | 'mirror' | 'analyzer';
 type PaneLayout = 'dual' | 'local' | 'remote';
 
 export const App: React.FC = () => {
@@ -30,7 +34,11 @@ export const App: React.FC = () => {
   const [localPath, setLocalPath] = useState('');
   const [remotePath, setRemotePath] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
-  const [previewTarget, setPreviewTarget] = useState<{ entry: FileEntry; side: 'local' | 'remote' } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    entry: FileEntry;
+    entries: FileEntry[];
+    side: 'local' | 'remote';
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const [dropHint, setDropHint] = useState<string | null>(null);
@@ -79,11 +87,15 @@ export const App: React.FC = () => {
         setSidebarDropTarget(null);
       }, 80);
     });
+    const unsubOtp = window.linkExplorer.onOtpCopied((otp, appName) => {
+      showToast(`OTP ${otp} from ${appName} copied to PC clipboard!`, 5000);
+    });
     return () => {
       unsubState();
       unsubTransfers();
       unsubClip();
       unsubOsDragEnd();
+      unsubOtp();
     };
   }, [loadState, showToast]);
 
@@ -314,6 +326,24 @@ export const App: React.FC = () => {
                 <span className="nav-item-label">Clipboard & Mount</span>
               </span>
             </button>
+            <button
+              className={`nav-item ${activeTab === 'mirror' ? 'selected' : ''}`}
+              onClick={() => setActiveTab('mirror')}
+            >
+              <span className="nav-item-left">
+                <MonitorSmartphone size={15} />
+                <span className="nav-item-label">Screen & Camera</span>
+              </span>
+            </button>
+            <button
+              className={`nav-item ${activeTab === 'analyzer' ? 'selected' : ''}`}
+              onClick={() => setActiveTab('analyzer')}
+            >
+              <span className="nav-item-left">
+                <PieChart size={15} />
+                <span className="nav-item-label">Storage Analyzer</span>
+              </span>
+            </button>
           </div>
 
           <div>
@@ -426,7 +456,7 @@ export const App: React.FC = () => {
                   onDropToDir={handleDropToDir}
                   onDropHint={setDropHint}
                   onPathChange={setLocalPath}
-                  onPreview={(entry, side) => setPreviewTarget({ entry, side })}
+                  onPreview={(entry, side, list) => setPreviewTarget({ entry, entries: list, side })}
                   onTransferToOther={handleSendToPhone}
                   refreshToken={refreshToken}
                 />
@@ -445,7 +475,7 @@ export const App: React.FC = () => {
                   onDropToDir={handleDropToDir}
                   onDropHint={setDropHint}
                   onPathChange={setRemotePath}
-                  onPreview={(entry, side) => setPreviewTarget({ entry, side })}
+                  onPreview={(entry, side, list) => setPreviewTarget({ entry, entries: list, side })}
                   onTransferToOther={handleDownloadFromPhone}
                   refreshToken={refreshToken}
                 />
@@ -457,6 +487,10 @@ export const App: React.FC = () => {
           {activeTab === 'transfers' && <TransfersPanel transfers={state.transfers} />}
           {activeTab === 'sync' && <SyncPanel state={state} onRefresh={loadState} />}
           {activeTab === 'continuity' && <ContinuityPanel state={state} onRefresh={loadState} />}
+          {activeTab === 'mirror' && <MirrorCameraPanel state={state} />}
+          {activeTab === 'analyzer' && (
+            <AnalyzerPanel state={state} localRoots={localRoots} remoteRoots={remoteRoots} />
+          )}
         </main>
       </div>
 
@@ -465,8 +499,10 @@ export const App: React.FC = () => {
       {previewTarget && (
         <PreviewModal
           entry={previewTarget.entry}
+          entries={previewTarget.entries}
           side={previewTarget.side}
           localPort={state.settings.port}
+          onSelectEntry={(next) => setPreviewTarget((prev) => (prev ? { ...prev, entry: next } : null))}
           onClose={() => setPreviewTarget(null)}
         />
       )}

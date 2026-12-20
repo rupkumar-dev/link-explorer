@@ -271,6 +271,74 @@ fun ConnectionsScreen(
             }
         }
 
+        // Paired PCs: Wake-on-LAN & Remote Relay
+        if (state.pairedDevices.isNotEmpty()) {
+            item {
+                var relayUrlDraft by remember { mutableStateOf(state.settings.remoteRelayUrl) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.bgSurface)
+                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Paired PCs — Wake-on-LAN & Remote Relay", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = relayUrlDraft,
+                        onValueChange = {
+                            relayUrlDraft = it
+                            service.updateSettings { s -> s.copy(remoteRelayUrl = it, remoteRelayEnabled = it.isNotBlank()) }
+                        },
+                        label = { Text("Relay WebSocket URL (wss://... or ws://...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    state.pairedDevices.forEach { p ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(p.deviceName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    if (p.macAddress.isNotBlank()) "MAC: ${p.macAddress}" else "MAC not captured yet",
+                                    fontSize = 11.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        val res = service.wakePairedPc(p)
+                                        statusMessage = res.fold(
+                                            onSuccess = { "Magic Wake-on-LAN packet sent to ${p.deviceName}" },
+                                            onFailure = { it.message }
+                                        )
+                                    }
+                                }) {
+                                    Text("Wake PC", fontSize = 11.sp)
+                                }
+                                Button(onClick = {
+                                    scope.launch {
+                                        val res = service.connectViaRelay(p, relayUrlDraft)
+                                        statusMessage = res.fold(
+                                            onSuccess = { "Connected via Relay to ${it.deviceName}" },
+                                            onFailure = { it.message }
+                                        )
+                                    }
+                                }) {
+                                    Text("Relay", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Capabilities Matrix
         item {
             Text("All Transport Capabilities", fontWeight = FontWeight.Bold, fontSize = 14.sp)

@@ -62,7 +62,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,6 +81,8 @@ import com.zebbuild.linkexplorer.network.RemotePcClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,7 +102,7 @@ fun ExplorerPane(
     refreshNonce: Int,
     onPathChange: (String) -> Unit,
     onTransferToOther: suspend (List<FileEntry>) -> Unit,
-    onPreview: (FileEntry, String) -> Unit,
+    onPreview: (FileEntry, String, List<FileEntry>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -447,7 +455,7 @@ fun ExplorerPane(
                                                 onPathChange(entry.path)
                                                 scope.launch { reload(entry.path, true) }
                                             } else {
-                                                onPreview(entry, side)
+                                                onPreview(entry, side, entries)
                                             }
                                         },
                                         onLongClick = {
@@ -457,7 +465,7 @@ fun ExplorerPane(
                                     .padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                EntryIcon(entry, 32.dp)
+                                EntryThumb(entry, side, fsService, remoteClient)
                                 Spacer(Modifier.height(6.dp))
                                 Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
                                 Text(
@@ -486,7 +494,7 @@ fun ExplorerPane(
                                                 onPathChange(entry.path)
                                                 scope.launch { reload(entry.path, true) }
                                             } else {
-                                                onPreview(entry, side)
+                                                onPreview(entry, side, entries)
                                             }
                                         },
                                         onLongClick = {
@@ -617,6 +625,59 @@ fun ExplorerPane(
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+private val androidThumbCache = LruCache<String, ImageBitmap>(120)
+private val thumbHttp = OkHttpClient()
+
+@Composable
+private fun EntryThumb(
+    entry: FileEntry,
+    side: String,
+    fsService: LocalFsService,
+    remoteClient: RemotePcClient
+) {
+    val isMedia = !entry.isDir && (entry.mimeCategory == "image" || entry.mimeCategory == "video")
+    val key = "$side:${entry.path}:${entry.mtimeMs}"
+    var bitmap by remember(key) { mutableStateOf(if (isMedia) androidThumbCache.get(key) else null) }
+
+    LaunchedEffect(key) {
+        if (!isMedia || bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val bmp = if (side == "local") {
+                    fsService.getOrCreateThumbnail(entry.path, 240)?.let {
+                        BitmapFactory.decodeFile(it.absolutePath)
+                    }
+                } else {
+                    val url = remoteClient.getThumbnailUrl(entry.path, 240)
+                    thumbHttp.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                        if (res.isSuccessful) {
+                            res.body?.bytes()?.let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                        } else null
+                    }
+                }
+                bmp?.asImageBitmap()
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            androidThumbCache.put(key, loaded)
+            bitmap = loaded
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = entry.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(width = 84.dp, height = 64.dp)
+                .clip(RoundedCornerShape(6.dp))
+        )
+    } else {
+        EntryIcon(entry, 32.dp)
     }
 }
 
