@@ -1,0 +1,53 @@
+{
+  "brand": "LinkExplorer",
+  "version": "1.0.0",
+  "theme": {
+    "dark": {
+      "bgBase": "#0F1419",
+      "bgSurface": "#161D26",
+      "bgElevated": "#1E2733",
+      "bgHover": "#263242",
+      "border": "#2B3748",
+      "accent": "#3B82F6",
+      "accentSoft": "#1E3A5F",
+      "success": "#10B981",
+      "warning": "#F59E0B",
+      "danger": "#EF4444",
+      "textPrimary": "#F1F5F9",
+      "textSecondary": "#94A3B8"
+    },
+    "light": {
+      "bgBase": "#F3F6FA",
+      "bgSurface": "#FFFFFF",
+      "bgElevated": "#F8FAFC",
+      "bgHover": "#E2E8F0",
+      "border": "#CBD5E1",
+      "accent": "#2563EB",
+      "accentSoft": "#DBEAFE",
+      "success": "#059669",
+      "warning": "#D97706",
+      "danger": "#DC2626",
+      "textPrimary": "#0F172A",
+      "textSecondary": "#475569"
+    }
+  },
+  "layout": {
+    "sidebarSections": [
+      { "id": "this_device", "label": "This Device" },
+      { "id": "remote_device", "label": "Connected Device" },
+      { "id": "connections", "label": "Connections (Auto/Manual)" },
+      { "id": "transfers", "label": "Transfer Queue" },
+      { "id": "sync", "label": "Auto Folder Sync" },
+      { "id": "continuity", "label": "Clipboard & Controls" }
+    ],
+    "viewModes": ["details", "grid", "compact"],
+    "transportBadges": {
+      "usb": { "label": "USB Cable", "priority": 1 },
+      "proximity": { "label": "BLE + Wi-Fi", "priority": 2 },
+      "wifi_direct": { "label": "Wi-Fi Direct", "priority": 3 },
+      "lan": { "label": "LAN / Wi-Fi", "priority": 4 },
+      "bt_classic": { "label": "Bluetooth", "priority": 5 },
+      "remote": { "label": "Remote Relay", "priority": 6 }
+    }
+  }
+}

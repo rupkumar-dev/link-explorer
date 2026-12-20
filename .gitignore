@@ -1,0 +1,26 @@
+# Dependencies & build outputs
+desktop/node_modules/
+desktop/dist/
+desktop/dist-electron/
+desktop/release/
+*.tsbuildinfo
+
+# Android Gradle & build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.iml
+android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.env
+.env.local
