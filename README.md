@@ -57,8 +57,9 @@ LinkExplorer automatically selects the best available link (or lets you switch m
 
 ## Download & Installation (GitHub Releases)
 
-Download the pre-built binaries from the **[Releases](../../releases)** page:
-* **Windows:** `LinkExplorer-Portable-1.0.0.exe` (or `LinkExplorer-Setup-1.0.0.exe`)
+Download the pre-built binaries from the **[GitHub Releases](https://github.com/rupkumar-dev/link-explorer/releases)** page:
+* **Windows (Installer):** `LinkExplorer-Setup-1.0.0.exe`
+* **Windows (Portable — No Install):** `LinkExplorer-Portable-1.0.0.exe`
 * **Android:** `LinkExplorer-v1.0.0.apk`
 
 > **Android Permissions:** On first launch on Android 11+, tap the **"Allow All Files Access"** banner inside the app so LinkExplorer can browse Internal Storage & SD Card folders. For USB Cable auto-connect without Wi-Fi, enable **USB Debugging** in Android Developer Options.
